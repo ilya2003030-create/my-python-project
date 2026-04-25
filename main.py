@@ -282,3 +282,133 @@ async def main():
 if __name__ == "__main__":
     asyncio.run(main())
 
+#----------------------------------------------------------------------------------
+from collections import defaultdict
+
+# --- НОВАЯ ФУНКЦИЯ: История поиска ---
+# Словарь для хранения истории запросов каждого пользователя
+user_history = defaultdict(list)
+
+
+def add_to_history(user_id: int, query: str):
+    """Добавляет запрос в историю пользователя (храним последние 5)"""
+    history = user_history[user_id]
+    history.append(query)
+    # Оставляем только последние 5 уникальных запросов
+    seen = set()
+    unique_history = []
+    for item in reversed(history):
+        if item not in seen:
+            seen.add(item)
+            unique_history.append(item)
+    user_history[user_id] = list(reversed(unique_history))[-5:]
+
+
+async def show_history(message: types.Message):
+    """Показывает историю поиска пользователя"""
+    history = user_history.get(message.from_user.id, [])
+    if not history:
+        await message.answer("📭 У вас пока нет истории поиска. Начните искать статьи!")
+        return
+
+    # Создаём кнопки с историей запросов
+    keyboard_buttons = []
+    for query in history:
+        keyboard_buttons.append([InlineKeyboardButton(
+            text=f"🔍 {query}",
+            callback_data=f"history_{query}"
+        )])
+
+    keyboard_buttons.append([InlineKeyboardButton(
+        text="🗑 Очистить историю",
+        callback_data="clear_history"
+    )])
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=keyboard_buttons)
+    await message.answer(
+        f"📚 Ваша история поиска (последние {len(history)} запросов):",
+        reply_markup=keyboard
+    )
+
+ы
+# Добавил обработку истории в основной функции поиска
+@dp.message(F.text)
+async def search_wikipedia(message: types.Message):
+    query = message.text.strip()
+    if not query:
+        return
+
+    # СОХРАНЯЕМ ЗАПРОС В ИСТОРИЮ
+    add_to_history(message.from_user.id, query)
+
+    # ... остальной код остаётся без изменений ...
+
+
+# Добавил команду /history
+@dp.message(Command("history"))
+async def cmd_history(message: types.Message):
+    await show_history(message)
+
+
+# Обновил приветственное сообщение (добавил информацию о /history)
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message):
+    await message.answer(
+        f"Привет, {hbold(message.from_user.first_name)}! 🤖\n\n"
+        "Я — бот, который умеет искать информацию в Википедии.\n\n"
+        "📌 *Как я работаю:*\n"
+        "• Просто отправь мне любое слово или фразу, и я найду тебе статью.\n"
+        "• Если есть несколько вариантов, я предложу выбрать нужный.\n"
+        "• Если статья очень большая, я разделю её на части для удобства.\n"
+        "• Используй /history, чтобы посмотреть историю своих запросов 📚\n\n"
+        "Попробуй написать что-нибудь, например: *Python* или *Космос*",
+        parse_mode="Markdown"
+    )
+
+
+# Добавил обработку callback для истории
+@dp.callback_query(F.data.startswith("history_"))
+async def process_history_callback(callback_query: CallbackQuery):
+    """Обрабатывает выбор запроса из истории"""
+    await bot.answer_callback_query(callback_query.id)
+    query = callback_query.data.replace("history_", "")
+
+    # Имитируем поиск по сохранённому запросу
+    await bot.send_chat_action(callback_query.message.chat.id, "typing")
+    await bot.edit_message_text(
+        f"🔍 Повторяю поиск: **{query}**...",
+        chat_id=callback_query.message.chat.id,
+        message_id=callback_query.message.message_id,
+        parse_mode="Markdown"
+    )
+
+    # Создаём фейковое сообщение для обработки
+    class FakeMessage:
+        def __init__(self, chat, text, from_user):
+            self.chat = chat
+            self.text = text
+            self.from_user = from_user
+
+    fake_msg = FakeMessage(
+        callback_query.message.chat,
+        query,
+        callback_query.from_user
+    )
+
+    await search_wikipedia(fake_msg)
+    await bot.delete_message(callback_query.message.chat.id, callback_query.message.message_id)
+
+
+# Добавил очистку истории
+@dp.callback_query(F.data == "clear_history")
+async def clear_history_callback(callback_query: CallbackQuery):
+    """Очищает историю поиска пользователя"""
+    user_id = callback_query.from_user.id
+    if user_id in user_history:
+        user_history[user_id].clear()
+    await bot.answer_callback_query(callback_query.id, "✅ История очищена!")
+    await bot.edit_message_text(
+        "🧹 История поиска успешно очищена!",
+        chat_id=callback_query.message.chat.id,
+        message_id=callback_query.message.message_id
+    )
